@@ -45,7 +45,7 @@
 
 - mp3 / flac / aac / m4a / wav / ogg / opus 直连播放
 - **wma / ape / dsf / dff / tta / wv 等设备不支持的格式自动请求服务端转码为 mp3**（需 Navidrome 配置 ffmpeg）
-- 后台播放、通知栏 / 锁屏 / 耳机控制（`audio_service` 前台服务，暂停也不降级）
+- 后台播放、通知栏 / 锁屏 / 耳机控制（`audio_service` 前台服务，暂停也不降级）；**不申请 WAKE_LOCK**，不会阻止系统休眠或长期占用 CPU
 - **后台播放保护**：通知权限、忽略电池优化、国产 ROM 自启动设置一键直达
 - 顺序 / 随机 / 单曲循环、队列拖拽排序、下一首播放
 - 边听边存（`LockCachingAudioSource` + 容量回收）、离线下载（含整张专辑）
@@ -142,6 +142,10 @@ test/widget_test.dart       # 解析 / 格式 / URL 单元测试
 ## 开发与构建
 
 环境：Flutter 3.50（Dart 3.14）、JDK 21、Android SDK 36、Gradle 9.5 / AGP 9.3.1（Flutter 3.50 模板要求）。
+
+> `audio_service` 使用本地 fork：`third_party/audio_service`。改动只有 Android 端
+> `AudioService.java` 的唤醒锁逻辑——去掉 `WAKE_LOCK` 申请，并把 acquire/release
+> 包进 `try/catch`，避免缺少权限时后台服务崩溃。升级插件时需要把同样的改动合并回 fork。
 
 ```bash
 flutter pub get

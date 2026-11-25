@@ -1,7 +1,7 @@
 name: yinghua
 description: "莺花 · 支持 Navidrome / Subsonic 的本地与串流音乐播放器"
 publish_to: 'none'
-version: 1.0.30+31
+version: 1.0.31+32
 
 environment:
   sdk: ^3.14.0
@@ -31,6 +31,13 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+
+# audio_service 原版在 Android 端会申请 PARTIAL_WAKE_LOCK（部分唤醒锁），
+# 暂停后也不会释放，长期占用 CPU。这里改用本地 fork：去掉唤醒锁，
+# 并把 acquire/release 包在 try/catch 里，避免缺少权限时服务崩溃。
+dependency_overrides:
+  audio_service:
+    path: third_party/audio_service
 
 flutter:
   uses-material-design: true

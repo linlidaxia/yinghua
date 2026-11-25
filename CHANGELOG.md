@@ -3,6 +3,13 @@
 版本号规则：`pubspec.yaml` 的 `version: X.Y.Z+BUILD`，构建号（versionCode）每次发版 +1；
 APK 命名为 `dist/yinghua-X.Y.Z.apk`，GitHub Release 使用标签 `vX.Y.Z` 并附上该 APK。
 
+## v1.0.31
+
+- **移除 `WAKE_LOCK` 权限**：不再申请「阻止手机休眠」，暂停或长时间待机时不会一直占用 CPU
+- `audio_service` 改为本地 fork（`third_party/audio_service`）：缺少唤醒锁权限时安全跳过，不会导致后台服务崩溃
+- 后台播放仍依赖前台媒体服务与音频子系统自身的唤醒机制；熄屏后播放、通知栏/耳机控制保持不变
+- 如果个别设备在熄屏后出现流媒体卡顿，可在后续版本加回可选唤醒锁（默认仍关闭）
+
 ## v1.0.30
 
 - 新增**蓝牙歌词**（设置 → 播放）：把当前歌词行写入系统媒体信息（AVRCP title / displayTitle），支持显示歌曲信息的车机、蓝牙音箱会同步滚动
