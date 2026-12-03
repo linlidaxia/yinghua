@@ -7,6 +7,7 @@ import '../../core/utils/lyric_parser.dart';
 import '../../core/utils/url_template.dart';
 import '../models/library_models.dart';
 import '../models/lyric.dart';
+import '../models/lyric_query.dart';
 
 /// 在线歌词补全（LRCLIB）。
 ///
@@ -40,30 +41,39 @@ class OnlineLyrics {
     Song song, {
     String customTemplate = '',
     bool useOnline = true,
+    LyricQuery? query,
   }) async {
-    final key =
-        '$customTemplate|$useOnline|${song.title}|${song.artist}|${song.album}|${song.duration.inSeconds}';
-    if (_cache.containsKey(key)) return _cache[key];
-
-    final title = song.title.trim();
+    final base = query ?? LyricQuery.fromSong(song);
+    final title = LyricQuery.cleanTitle(base.title);
     if (title.isEmpty) return null;
-    final artist = (song.artist ?? '').trim();
+    final artist = base.artist.trim();
+    final key =
+        '$customTemplate|$useOnline|$title|$artist|${song.album}|${song.duration.inSeconds}';
+    if (_cache.containsKey(key)) return _cache[key];
 
     Lyric? result;
     if (customTemplate.isNotEmpty) {
       try {
-        result = await _fromTemplate(customTemplate, song);
+        result = await _fromTemplate(
+          customTemplate,
+          song,
+          title: title,
+          artist: artist,
+        );
       } catch (_) {
         result = null;
       }
     }
     if (result == null && useOnline) {
-      try {
-        result = await _get(title, artist, song);
-      } catch (_) {
-        result = null;
+      if (artist.isNotEmpty) {
+        try {
+          result = await _get(title, artist, song);
+        } catch (_) {
+          result = null;
+        }
       }
-      if (result == null && artist.isNotEmpty) {
+      // 没有歌手也要模糊搜一次：不少文件只有标题、没有 artist 标签。
+      if (result == null) {
         try {
           result = await _search(title, artist);
         } catch (_) {
@@ -76,15 +86,60 @@ class OnlineLyrics {
     return result;
   }
 
+  /// 手动搜索：用户改过歌名 / 歌手后直接查一次，不写缓存。
+  static Future<Lyric?> searchManually(
+    Song song,
+    LyricQuery query, {
+    String customTemplate = '',
+  }) async {
+    final title = LyricQuery.cleanTitle(query.title);
+    final artist = query.artist.trim();
+    if (title.isEmpty) return null;
+
+    Lyric? result;
+    if (customTemplate.isNotEmpty) {
+      try {
+        result = await _fromTemplate(
+          customTemplate,
+          song,
+          title: title,
+          artist: artist,
+        );
+      } catch (_) {
+        result = null;
+      }
+    }
+    if (result == null && artist.isNotEmpty) {
+      try {
+        result = await _get(title, artist, song);
+      } catch (_) {
+        result = null;
+      }
+    }
+    if (result == null) {
+      try {
+        result = await _search(title, artist);
+      } catch (_) {
+        result = null;
+      }
+    }
+    return _usable(result) ? result : null;
+  }
+
   static bool _usable(Lyric? lyric) =>
       lyric != null && !lyric.isEmpty && !lyric.isCorrupted;
 
   /// 自定义歌词接口：LRC 文本或 JSON 均可。
-  static Future<Lyric?> _fromTemplate(String template, Song song) async {
+  static Future<Lyric?> _fromTemplate(
+    String template,
+    Song song, {
+    String? title,
+    String? artist,
+  }) async {
     final url = UrlTemplate.expand(template, {
       'id': song.id,
-      'title': song.title,
-      'artist': song.artist ?? '',
+      'title': title ?? song.title,
+      'artist': artist ?? song.artist ?? '',
       'album': song.album ?? '',
       'duration': '${song.duration.inSeconds}',
     });
@@ -172,7 +227,10 @@ class OnlineLyrics {
   static Future<Lyric?> _search(String title, String artist) async {
     final response = await _dio.get<List<dynamic>>(
       '$_host/api/search',
-      queryParameters: {'track_name': title, 'artist_name': artist},
+      queryParameters: {
+        'track_name': title,
+        if (artist.isNotEmpty) 'artist_name': artist,
+      },
     );
     final data = response.data;
     if (data == null || data.isEmpty) return null;

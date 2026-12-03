@@ -13,6 +13,7 @@ import '../data/local/favorites_store.dart';
 import '../data/local/settings_store.dart';
 import '../data/models/library_models.dart';
 import '../data/models/lyric.dart';
+import '../data/models/lyric_query.dart';
 import '../data/models/playlist_progress.dart';
 import '../data/models/skip_config.dart';
 import '../data/repositories/library_repository.dart';
@@ -997,6 +998,54 @@ class PlaybackController extends ChangeNotifier {
     await _loadLyric(song);
   }
 
+  /// 当前歌曲手动保存的歌词搜索参数（没有则为 null）。
+  LyricQuery? get manualLyricQuery {
+    final song = _current;
+    if (song == null) return null;
+    return settings.lyricQueryFor(song.id);
+  }
+
+  /// 手动搜索歌词：用用户改过的歌名 / 歌手再查一次，成功后记住这组参数。
+  Future<bool> searchLyricsManually(String title, String artist) async {
+    final song = _current;
+    if (song == null) return false;
+    final query = LyricQuery(title: title.trim(), artist: artist.trim());
+    if (!query.isValid) return false;
+
+    _lyricLoading = true;
+    _lyricError = null;
+    _notify();
+    final lyric = await OnlineLyrics.searchManually(
+      song,
+      query,
+      customTemplate: settings.lyricsApiUrl,
+    );
+    if (_disposed || _current?.id != song.id) return false;
+
+    _lyricLoading = false;
+    if (lyric == null) {
+      _lyricError = '手动搜索没有找到歌词，试试简化歌名或换成歌手名';
+      _notify();
+      return false;
+    }
+    // 让尚未返回的自动查询失效，并把参数保存下来供下次加载使用。
+    _lyricRequest++;
+    await settings.setLyricQuery(song.id, query);
+    _lyric = lyric;
+    _lyricError = null;
+    _updateLyricLine(force: true);
+    _notify();
+    return true;
+  }
+
+  /// 清除手动参数并恢复自动匹配。
+  Future<void> clearManualLyricQuery() async {
+    final song = _current;
+    if (song == null) return;
+    await settings.clearLyricQuery(song.id);
+    await reloadLyric();
+  }
+
   Future<void> _loadLyric(Song song) async {
     final request = ++_lyricRequest;
     _lyric = null;
@@ -1025,6 +1074,7 @@ class PlaybackController extends ChangeNotifier {
         song,
         customTemplate: settings.lyricsApiUrl,
         useOnline: settings.onlineLyricsEnabled,
+        query: settings.lyricQueryFor(song.id),
       );
       if (lyric != null) error = null;
       if (request != _lyricRequest || _current?.id != song.id || _disposed) {

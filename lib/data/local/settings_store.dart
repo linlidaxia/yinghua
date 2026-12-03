@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/library_models.dart';
+import '../models/lyric_query.dart';
 import '../models/playlist_progress.dart';
 import '../models/skip_config.dart';
 
@@ -54,6 +55,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kUpdateManifestUrl = 'update_manifest_url';
   static const _kPlaylistSkips = 'playlist_skips';
   static const _kPlaylistProgress = 'playlist_progress';
+  static const _kLyricQueries = 'lyric_queries';
   static const _kSongLyricOffsets = 'lyric_offsets_song';
   static const _kPlaylistLyricOffsets = 'lyric_offsets_playlist';
 
@@ -98,6 +100,9 @@ class SettingsStore extends ChangeNotifier {
 
   /// 歌单 id → 上次播放进度（最后歌曲 + 位置）。
   final Map<String, PlaylistProgress> playlistProgress = {};
+
+  /// 歌曲 id → 手动歌词搜索参数（歌名 / 歌手）。
+  final Map<String, LyricQuery> lyricQueries = {};
   bool floatingLyricEnabled = false;
 
   /// 把当前歌词行写入系统媒体信息，让支持显示歌曲信息的蓝牙车机同步显示。
@@ -162,6 +167,9 @@ class SettingsStore extends ChangeNotifier {
     playlistProgress
       ..clear()
       ..addAll(_decodeProgress(prefs.getString(_kPlaylistProgress)));
+    lyricQueries
+      ..clear()
+      ..addAll(_decodeLyricQueries(prefs.getString(_kLyricQueries)));
     final order = prefs.getStringList(_kHomeOrder);
     if (order != null && order.isNotEmpty) {
       final known = kHomeSections.map((e) => e.id).toSet();
@@ -387,6 +395,52 @@ class SettingsStore extends ChangeNotifier {
       _kPlaylistProgress,
       jsonEncode(playlistProgress.map((k, v) => MapEntry(k, v.toJson()))),
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 手动歌词搜索参数
+  // ---------------------------------------------------------------------------
+
+  static Map<String, LyricQuery> _decodeLyricQueries(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Map) return {};
+      final result = <String, LyricQuery>{};
+      data.forEach((key, value) {
+        if (value is Map) {
+          final query = LyricQuery.fromJson(Map<String, dynamic>.from(value));
+          if (query != null) result['$key'] = query;
+        }
+      });
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  LyricQuery? lyricQueryFor(String? songId) {
+    if (songId == null || songId.isEmpty) return null;
+    return lyricQueries[songId];
+  }
+
+  Future<void> setLyricQuery(String songId, LyricQuery query) async {
+    if (songId.isEmpty) return;
+    lyricQueries[songId] = query;
+    await _prefs?.setString(
+      _kLyricQueries,
+      jsonEncode(lyricQueries.map((k, v) => MapEntry(k, v.toJson()))),
+    );
+    notifyListeners();
+  }
+
+  Future<void> clearLyricQuery(String songId) async {
+    if (lyricQueries.remove(songId) == null) return;
+    await _prefs?.setString(
+      _kLyricQueries,
+      jsonEncode(lyricQueries.map((k, v) => MapEntry(k, v.toJson()))),
+    );
+    notifyListeners();
   }
 
   Future<void> setFloatingLyric(bool value) async {

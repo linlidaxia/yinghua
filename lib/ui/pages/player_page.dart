@@ -17,6 +17,7 @@ import '../../playback/playback_controller.dart';
 import '../pages/artist_page.dart';
 import '../sheets/dlna_sheet.dart';
 import '../sheets/lyric_offset_sheet.dart';
+import '../sheets/manual_lyric_sheet.dart';
 import '../sheets/song_actions.dart';
 import '../widgets/common.dart';
 import '../widgets/cover_image.dart';
@@ -792,6 +793,17 @@ class _LyricsPage extends StatelessWidget {
                   minimumSize: const Size(0, 30),
                 ),
               ),
+              IconButton(
+                onPressed: playback.current == null
+                    ? null
+                    : () => showManualLyricSheet(context, playback.current!),
+                icon: const Icon(Icons.manage_search_rounded, size: 20),
+                color: Colors.white.withValues(alpha: 0.62),
+                tooltip: '手动搜索歌词',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              ),
             ],
           ),
         ),
@@ -803,6 +815,9 @@ class _LyricsPage extends StatelessWidget {
             error: playback.lyricError,
             onSeek: playback.seekToLyric,
             onRetry: playback.reloadLyric,
+            onManualSearch: playback.current == null
+                ? null
+                : () => showManualLyricSheet(context, playback.current!),
           ),
         ),
         _CompactTransport(playback: playback),

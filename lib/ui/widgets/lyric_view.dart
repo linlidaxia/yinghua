@@ -13,6 +13,7 @@ class LyricView extends StatefulWidget {
     required this.loading,
     required this.onSeek,
     required this.onRetry,
+    this.onManualSearch,
     this.error,
   });
 
@@ -21,6 +22,7 @@ class LyricView extends StatefulWidget {
   final bool loading;
   final ValueChanged<int> onSeek;
   final VoidCallback onRetry;
+  final VoidCallback? onManualSearch;
   final String? error;
 
   @override
@@ -94,7 +96,11 @@ class _LyricViewState extends State<LyricView> {
     final lyric = widget.lyric;
     if (widget.loading) return const _LyricSkeleton();
     if (lyric == null || lyric.isEmpty) {
-      return _LyricEmpty(error: widget.error, onRetry: widget.onRetry);
+      return _LyricEmpty(
+        error: widget.error,
+        onRetry: widget.onRetry,
+        onManualSearch: widget.onManualSearch,
+      );
     }
 
     final lines = lyric.lines;
@@ -198,10 +204,11 @@ class _LyricSkeleton extends StatelessWidget {
 }
 
 class _LyricEmpty extends StatelessWidget {
-  const _LyricEmpty({this.error, required this.onRetry});
+  const _LyricEmpty({this.error, required this.onRetry, this.onManualSearch});
 
   final String? error;
   final VoidCallback onRetry;
+  final VoidCallback? onManualSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -231,25 +238,46 @@ class _LyricEmpty extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              error == null ? '音乐服务器未提供歌词，或歌词尚未收录' : '歌词获取失败，请检查网络后重试',
+              error ?? '音乐服务器未提供歌词，或歌词尚未收录',
               textAlign: TextAlign.center,
               style: AppText.bodySm.copyWith(
                 color: Colors.white.withValues(alpha: 0.5),
               ),
             ),
             const SizedBox(height: 20),
-            TextButton(
-              onPressed: onRetry,
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.white,
-                backgroundColor: Colors.white.withValues(alpha: 0.10),
-                shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 10,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: onRetry,
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white.withValues(alpha: 0.82),
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                  ),
+                  child: const Text('重新获取'),
                 ),
-              ),
-              child: const Text('重新获取'),
+                if (onManualSearch != null) ...[
+                  const SizedBox(width: 10),
+                  TextButton(
+                    onPressed: onManualSearch,
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white.withValues(alpha: 0.16),
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                    ),
+                    child: const Text('手动搜索'),
+                  ),
+                ],
+              ],
             ),
           ],
         ),
