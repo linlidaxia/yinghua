@@ -3,6 +3,12 @@
 版本号规则：`pubspec.yaml` 的 `version: X.Y.Z+BUILD`，构建号（versionCode）每次发版 +1；
 APK 命名为 `dist/yinghua-X.Y.Z.apk`，GitHub Release 使用标签 `vX.Y.Z` 并附上该 APK。
 
+## v1.0.33
+
+- **修复 DLNA 搜索找不到设备（小爱音箱等）**：发现前获取 Wi-Fi 组播锁（`CHANGE_WIFI_MULTICAST_STATE` + `MulticastLock`），并同时发送 `MediaRenderer` / `AVTransport` / `ssdp:all` 三种 M-SEARCH；并行拉取设备描述，只保留带 AVTransport 的渲染设备
+- **修复 DLNA 推送后无声（小度等）**：投屏弹层新增「推流地址」设置；服务器是 IPv6 时改为 NAS 的局域网 IPv4（如 `http://192.168.31.32:4533`），推流 URL 与封面地址都会改写，保存后自动重新推送
+- 新增 `applyDlnaLanBase` 单元测试
+
 ## v1.0.32
 
 - 歌词搜索参数统一使用「歌曲元数据（标题 / 歌手）」，并清洗音轨号、扩展名（`01 - 歌名.mp3` → `歌名`）；标题缺失时退回文件名

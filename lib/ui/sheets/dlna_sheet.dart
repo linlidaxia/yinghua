@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../data/dlna/dlna_device.dart';
+import '../../data/local/settings_store.dart';
 import '../../playback/dlna_controller.dart';
 import '../widgets/common.dart';
 
@@ -30,6 +31,8 @@ class _DlnaBodyState extends State<_DlnaBody> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final dlna = context.watch<DlnaController>();
+    final settings = context.watch<SettingsStore>();
+    final baseUrl = settings.dlnaBaseUrl;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -61,6 +64,39 @@ class _DlnaBodyState extends State<_DlnaBody> {
             style: AppText.caption.copyWith(
               color: palette.textTertiary,
               height: 1.6,
+            ),
+          ),
+          const SizedBox(height: 4),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _editBaseUrl(context, settings),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.lan_outlined,
+                    size: 16,
+                    color: palette.textTertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      baseUrl.isEmpty
+                          ? '推流地址：跟随服务器（音箱无声时在此改为局域网 IPv4）'
+                          : '推流地址：$baseUrl',
+                      style: AppText.caption.copyWith(
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.edit_outlined,
+                    size: 14,
+                    color: palette.textTertiary,
+                  ),
+                ],
+              ),
             ),
           ),
           if (dlna.device != null) ...[
@@ -221,6 +257,80 @@ class _DlnaBodyState extends State<_DlnaBody> {
         ],
       ),
     );
+  }
+
+  Future<void> _editBaseUrl(
+    BuildContext context,
+    SettingsStore settings,
+  ) async {
+    final controller = TextEditingController(text: settings.dlnaBaseUrl);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        final palette = AppPalette.of(dialogContext);
+        return AlertDialog(
+          title: const Text('DLNA 推流地址'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '音箱会从这个地址拉取音频。如果音乐服务器配置的是 IPv6 地址，'
+                '而音箱只支持 IPv4，请填 NAS 的局域网地址，例如 '
+                'http://192.168.31.32:4533。留空则使用服务器地址。',
+                style: AppText.caption.copyWith(
+                  color: palette.textSecondary,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  hintText: 'http://192.168.31.32:4533',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(''),
+              child: const Text('跟随服务器'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+              child: const Text('保存'),
+            ),
+          ],
+        );
+      },
+    );
+    if (result == null) {
+      controller.dispose();
+      return;
+    }
+    final value = result.trim();
+    if (value.isNotEmpty) {
+      final uri = Uri.tryParse(value);
+      if (uri == null ||
+          !uri.hasScheme ||
+          uri.host.isEmpty ||
+          (uri.scheme != 'http' && uri.scheme != 'https')) {
+        controller.dispose();
+        if (context.mounted) {
+          showToast(context, '地址格式不对，需要以 http:// 或 https:// 开头');
+        }
+        return;
+      }
+    }
+    await settings.setDlnaBaseUrl(value);
+    controller.dispose();
+    if (!context.mounted) return;
+    showToast(context, value.isEmpty ? '已改为跟随服务器地址' : '已保存推流地址，正在重新推送');
+    final dlna = context.read<DlnaController>();
+    if (dlna.hasDevice) await dlna.castCurrent();
   }
 }
 

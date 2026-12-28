@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/utils/charset_support.dart';
 import 'dlna_device.dart';
@@ -12,6 +13,21 @@ class DlnaException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// 用局域网可达的地址替换推流 URL 的协议 / 主机 / 端口，路径与查询参数保持不变。
+///
+/// 服务器配置为 IPv6、而 DLNA 音箱只支持 IPv4 时，用它把推流地址换成
+/// NAS 的局域网地址（例如 `http://192.168.31.32:4533`）。
+Uri applyDlnaLanBase(Uri original, String baseRaw) {
+  final raw = baseRaw.trim();
+  if (raw.isEmpty) return original;
+  final base = Uri.tryParse(raw);
+  if (base == null || !base.hasScheme || base.host.isEmpty) return original;
+  final scheme = base.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return original;
+  final port = base.hasPort ? base.port : (scheme == 'https' ? 443 : 80);
+  return original.replace(scheme: scheme, host: base.host, port: port);
 }
 
 /// 音箱回传的播放进度与状态。
@@ -40,8 +56,9 @@ class DlnaDiscovery {
 
   static const String _ssdpHost = '239.255.255.250';
   static const int _ssdpPort = 1900;
-  static const String _searchTarget =
-      'urn:schemas-upnp-org:device:MediaRenderer:1';
+  static const MethodChannel _channel = MethodChannel(
+    'com.yinghua.yinghua/dlna',
+  );
 
   static final Dio _dio = Dio(
     BaseOptions(
@@ -58,8 +75,15 @@ class DlnaDiscovery {
     final locations = <String>{};
     RawDatagramSocket? socket;
     StreamSubscription<RawSocketEvent>? subscription;
+    var lockHeld = false;
 
     try {
+      try {
+        final ok = await _channel.invokeMethod<bool>('acquireMulticastLock');
+        lockHeld = ok ?? false;
+      } catch (_) {
+        // 非 Android 平台没有组播锁。
+      }
       socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
       socket.broadcastEnabled = true;
       subscription = socket.listen((event) {
@@ -72,19 +96,27 @@ class DlnaDiscovery {
         }
       });
 
-      final payload = utf8.encode(
-        'M-SEARCH * HTTP/1.1\r\n'
-        'HOST: $_ssdpHost:$_ssdpPort\r\n'
-        'MAN: "ssdp:discover"\r\n'
-        'MX: 2\r\n'
-        'ST: $_searchTarget\r\n'
-        '\r\n',
-      );
+      // 不同品牌只响应特定 ST：小爱 / 小度等对 ssdp:all 与 MediaRenderer 的支持不一样，
+      // 几种都发一遍，再按设备描述里是否有 AVTransport 过滤。
+      const searchTargets = [
+        'urn:schemas-upnp-org:device:MediaRenderer:1',
+        'urn:schemas-upnp-org:service:AVTransport:1',
+        'ssdp:all',
+      ];
       final target = InternetAddress(_ssdpHost);
-      // 发三次，降低丢包影响。
-      for (var attempt = 0; attempt < 3; attempt++) {
-        socket.send(payload, target, _ssdpPort);
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+      for (var round = 0; round < 2; round++) {
+        for (final st in searchTargets) {
+          final payload = utf8.encode(
+            'M-SEARCH * HTTP/1.1\r\n'
+            'HOST: $_ssdpHost:$_ssdpPort\r\n'
+            'MAN: "ssdp:discover"\r\n'
+            'MX: 2\r\n'
+            'ST: $st\r\n'
+            '\r\n',
+          );
+          socket.send(payload, target, _ssdpPort);
+          await Future<void>.delayed(const Duration(milliseconds: 220));
+        }
       }
       await Future<void>.delayed(timeout);
     } catch (_) {
@@ -92,26 +124,40 @@ class DlnaDiscovery {
     } finally {
       await subscription?.cancel();
       socket?.close();
+      if (lockHeld) {
+        try {
+          await _channel.invokeMethod('releaseMulticastLock');
+        } catch (_) {}
+      }
     }
 
     final devices = <DlnaDevice>[];
     final seen = <String>{};
-    for (final location in locations) {
-      final uri = Uri.tryParse(location);
-      if (uri == null) continue;
-      try {
-        final response = await _dio.get<List<int>>(
-          location,
-          options: Options(responseType: ResponseType.bytes),
-        );
-        final xml = CharsetSupport.decode(
-          response.data ?? const <int>[],
-          contentType: response.headers.value('content-type'),
-        );
-        final device = parseDeviceDescription(xml, uri);
-        if (device != null && seen.add(device.id)) devices.add(device);
-      } catch (_) {
-        // 单个设备描述拉取失败不影响其它设备。
+    // 并行拉取设备描述，避免某台设备超时拖慢整个列表。
+    final parsed = await Future.wait(
+      locations.map((location) async {
+        final uri = Uri.tryParse(location);
+        if (uri == null) return null;
+        try {
+          final response = await _dio.get<List<int>>(
+            location,
+            options: Options(responseType: ResponseType.bytes),
+          );
+          final xml = CharsetSupport.decode(
+            response.data ?? const <int>[],
+            contentType: response.headers.value('content-type'),
+          );
+          return parseDeviceDescription(xml, uri);
+        } catch (_) {
+          // 单个设备描述拉取失败不影响其它设备。
+          return null;
+        }
+      }),
+    );
+    for (final device in parsed) {
+      // ssdp:all 还会发现路由器 / NAS 等，只保留带 AVTransport 的渲染设备。
+      if (device != null && device.canPlay && seen.add(device.id)) {
+        devices.add(device);
       }
     }
     devices.sort((a, b) => a.name.compareTo(b.name));

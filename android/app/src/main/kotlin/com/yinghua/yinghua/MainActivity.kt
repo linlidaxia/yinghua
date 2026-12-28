@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -19,6 +20,9 @@ import java.io.File
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.yinghua.yinghua/background"
     private val updateChannelName = "com.yinghua.yinghua/update"
+    private val dlnaChannelName = "com.yinghua.yinghua/dlna"
+
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -55,6 +59,47 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, dlnaChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "acquireMulticastLock" -> result.success(acquireMulticastLock())
+                    "releaseMulticastLock" -> {
+                        releaseMulticastLock()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /** DLNA/SSDP 依赖组播，Android 默认会过滤组播包，需要持有一个 MulticastLock。 */
+    private fun acquireMulticastLock(): Boolean {
+        return try {
+            val wifi =
+                applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                    ?: return false
+            val lock = multicastLock ?: wifi.createMulticastLock("yinghua_dlna").also {
+                it.setReferenceCounted(false)
+                multicastLock = it
+            }
+            if (!lock.isHeld) lock.acquire()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        try {
+            if (multicastLock?.isHeld == true) multicastLock?.release()
+        } catch (_: Exception) {
+            // 忽略
+        }
+    }
+
+    override fun onDestroy() {
+        releaseMulticastLock()
+        super.onDestroy()
     }
 
     /** 读取 APK 里真实的 versionName / versionCode，用于拦截缓存里的旧安装包。 */

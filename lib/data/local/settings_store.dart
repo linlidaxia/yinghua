@@ -56,6 +56,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kPlaylistSkips = 'playlist_skips';
   static const _kPlaylistProgress = 'playlist_progress';
   static const _kLyricQueries = 'lyric_queries';
+  static const _kDlnaBaseUrl = 'dlna_base_url';
   static const _kSongLyricOffsets = 'lyric_offsets_song';
   static const _kPlaylistLyricOffsets = 'lyric_offsets_playlist';
 
@@ -94,6 +95,10 @@ class SettingsStore extends ChangeNotifier {
 
   /// 自建更新清单地址，指向返回版本信息的 JSON。
   String updateManifestUrl = '';
+
+  /// DLNA 推流地址（可选）。服务器配置为 IPv6、而音箱只支持 IPv4 时，
+  /// 填 NAS 的局域网 IPv4 地址（例如 http://192.168.31.32:4533）。
+  String dlnaBaseUrl = '';
 
   /// 歌单 id → 跳过头尾配置。
   final Map<String, SkipConfig> playlistSkips = {};
@@ -161,6 +166,7 @@ class SettingsStore extends ChangeNotifier {
     updateUseMirror = prefs.getBool(_kUpdateMirror) ?? true;
     updateSource = prefs.getString(_kUpdateSource) ?? 'github';
     updateManifestUrl = prefs.getString(_kUpdateManifestUrl) ?? '';
+    dlnaBaseUrl = prefs.getString(_kDlnaBaseUrl) ?? '';
     playlistSkips
       ..clear()
       ..addAll(_decodeSkips(prefs.getString(_kPlaylistSkips)));
@@ -441,6 +447,12 @@ class SettingsStore extends ChangeNotifier {
       jsonEncode(lyricQueries.map((k, v) => MapEntry(k, v.toJson()))),
     );
     notifyListeners();
+  }
+
+  Future<void> setDlnaBaseUrl(String value) async {
+    dlnaBaseUrl = value.trim().replaceAll(RegExp(r'/+$'), '');
+    notifyListeners();
+    await _prefs?.setString(_kDlnaBaseUrl, dlnaBaseUrl);
   }
 
   Future<void> setFloatingLyric(bool value) async {

@@ -174,22 +174,30 @@ class DlnaController extends ChangeNotifier {
       if (uri.scheme != 'http' && uri.scheme != 'https') {
         throw const DlnaException('演示音频是本地资源，无法投屏');
       }
+      // 服务器配置是 IPv6 时，多数音箱（小度 / 小爱等）只支持 IPv4，
+      // 会接受 URI 却拉不到音频，表现为“推送成功但没有声音”。
+      final castUri = _applyLanBase(uri);
+      final coverRaw = registry.coverUrl(
+        song.coverArtId,
+        size: 600,
+        album: song.displayAlbum,
+        artist: song.displayArtist,
+        title: song.title,
+      );
+      final coverParsed = coverRaw == null ? null : Uri.tryParse(coverRaw);
+      final castCover = coverParsed == null
+          ? coverRaw
+          : _applyLanBase(coverParsed).toString();
       final metadata = DlnaClient.buildMetadata(
         id: song.id,
         title: song.title,
         artist: song.displayArtist,
         album: song.displayAlbum,
-        coverUrl: registry.coverUrl(
-          song.coverArtId,
-          size: 600,
-          album: song.displayAlbum,
-          artist: song.displayArtist,
-          title: song.title,
-        ),
-        resourceUrl: uri.toString(),
+        coverUrl: castCover,
+        resourceUrl: castUri.toString(),
         mimeType: AudioFormat.mimeType(song.suffix),
       );
-      await client.setAvTransportUri(uri.toString(), metadata: metadata);
+      await client.setAvTransportUri(castUri.toString(), metadata: metadata);
       await client.play();
 
       // 起点：片头结束处；从手机切到音箱时接着手机当前的进度继续。
@@ -242,6 +250,10 @@ class DlnaController extends ChangeNotifier {
     }
     _notify();
   }
+
+  /// 用一个局域网可达的地址替换推流 URL 的协议 / 主机 / 端口，路径与查询参数保持不变。
+  Uri _applyLanBase(Uri original) =>
+      applyDlnaLanBase(original, playback.settings.dlnaBaseUrl);
 
   void _onPlaybackChanged() {
     if (_client == null || status != DlnaStatus.casting || _syncing) return;
