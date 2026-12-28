@@ -73,9 +73,26 @@ class DlnaDiscovery {
     Duration timeout = const Duration(seconds: 4),
   }) async {
     final locations = <String>{};
-    RawDatagramSocket? socket;
-    StreamSubscription<RawSocketEvent>? subscription;
+    final sockets = <RawDatagramSocket>[];
+    final subs = <StreamSubscription<RawSocketEvent>>[];
     var lockHeld = false;
+
+    void bindSocket(RawDatagramSocket socket) {
+      socket.broadcastEnabled = true;
+      sockets.add(socket);
+      subs.add(
+        socket.listen((event) {
+          if (event != RawSocketEvent.read) return;
+          Datagram? datagram;
+          while ((datagram = socket.receive()) != null) {
+            final text = latin1.decode(datagram!.data, allowInvalid: true);
+            final location = _header(text, 'location');
+            if (location != null && location.isNotEmpty)
+              locations.add(location);
+          }
+        }),
+      );
+    }
 
     try {
       try {
@@ -84,17 +101,27 @@ class DlnaDiscovery {
       } catch (_) {
         // 非 Android 平台没有组播锁。
       }
-      socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-      socket.broadcastEnabled = true;
-      subscription = socket.listen((event) {
-        if (event != RawSocketEvent.read) return;
-        Datagram? datagram;
-        while ((datagram = socket!.receive()) != null) {
-          final text = latin1.decode(datagram!.data, allowInvalid: true);
-          final location = _header(text, 'location');
-          if (location != null && location.isNotEmpty) locations.add(location);
+
+      // 按每个 IPv4 网卡分别发 SSDP：手机同时开着 Wi-Fi 和 5G 时，
+      // 绑定到 anyIPv4 的组播包可能从蜂窝口出去，局域网设备就收不到。
+      try {
+        final interfaces = await NetworkInterface.list(
+          type: InternetAddressType.IPv4,
+          includeLoopback: false,
+        );
+        for (final iface in interfaces) {
+          for (final address in iface.addresses) {
+            try {
+              bindSocket(await RawDatagramSocket.bind(address, 0));
+            } catch (_) {
+              // 某些虚拟网卡不允许绑定，跳过。
+            }
+          }
         }
-      });
+      } catch (_) {}
+      if (sockets.isEmpty) {
+        bindSocket(await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0));
+      }
 
       // 不同品牌只响应特定 ST：小爱 / 小度等对 ssdp:all 与 MediaRenderer 的支持不一样，
       // 几种都发一遍，再按设备描述里是否有 AVTransport 过滤。
@@ -114,7 +141,13 @@ class DlnaDiscovery {
             'ST: $st\r\n'
             '\r\n',
           );
-          socket.send(payload, target, _ssdpPort);
+          for (final socket in sockets) {
+            try {
+              socket.send(payload, target, _ssdpPort);
+            } catch (_) {
+              // 蜂窝/虚拟网卡不可达时忽略。
+            }
+          }
           await Future<void>.delayed(const Duration(milliseconds: 220));
         }
       }
@@ -122,8 +155,12 @@ class DlnaDiscovery {
     } catch (_) {
       // 没有网络 / 无法创建 socket 时返回空列表，由 UI 提示。
     } finally {
-      await subscription?.cancel();
-      socket?.close();
+      for (final sub in subs) {
+        await sub.cancel();
+      }
+      for (final socket in sockets) {
+        socket.close();
+      }
       if (lockHeld) {
         try {
           await _channel.invokeMethod('releaseMulticastLock');

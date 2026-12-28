@@ -3,6 +3,11 @@
 版本号规则：`pubspec.yaml` 的 `version: X.Y.Z+BUILD`，构建号（versionCode）每次发版 +1；
 APK 命名为 `dist/yinghua-X.Y.Z.apk`，GitHub Release 使用标签 `vX.Y.Z` 并附上该 APK。
 
+## v1.0.34
+
+- DLNA 搜索改为在每个 IPv4 网卡上分别发送 SSDP（手机同时开着 Wi-Fi 与 5G 时，避免组播走蜂窝口导致局域网设备收不到）
+- 其余同 v1.0.33
+
 ## v1.0.33
 
 - **修复 DLNA 搜索找不到设备（小爱音箱等）**：发现前获取 Wi-Fi 组播锁（`CHANGE_WIFI_MULTICAST_STATE` + `MulticastLock`），并同时发送 `MediaRenderer` / `AVTransport` / `ssdp:all` 三种 M-SEARCH；并行拉取设备描述，只保留带 AVTransport 的渲染设备
