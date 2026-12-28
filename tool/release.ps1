@@ -80,7 +80,8 @@ SHA-256: $sha256
 $token = $env:GITHUB_TOKEN
 if (-not $token) {
   $res = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
-  $token = (($res -split "`n" | Where-Object { $_ -match '^password=' }) -replace '^password=', '').Trim()
+  $pwLines = @($res -split "`n" | Where-Object { $_ -match '^password=' })
+  $token = if ($pwLines.Count -gt 0) { ($pwLines[0] -replace '^password=', '').Trim() } else { '' }
 }
 if (-not $token) {
   throw '缺少 GitHub 凭据：请设置环境变量 GITHUB_TOKEN，或先让 git 记住 github.com 的凭据。'
