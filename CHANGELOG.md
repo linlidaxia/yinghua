@@ -3,6 +3,12 @@
 版本号规则：`pubspec.yaml` 的 `version: X.Y.Z+BUILD`，构建号（versionCode）每次发版 +1；
 APK 命名为 `dist/yinghua-X.Y.Z.apk`，GitHub Release 使用标签 `vX.Y.Z` 并附上该 APK。
 
+## v1.0.35
+
+- **DLNA 发现新增单播扫描兜底**：小爱音箱等设备不会回应组播 / 广播的 SSDP，App 现在会对同网段（/24）逐个 IP 发送单播 M-SEARCH，小爱音箱可被发现
+- 设备描述解析支持 `URLBase`，兼容小爱音箱把控制地址挂在 9999 端口的情况
+- 跳过蜂窝 / VPN 虚拟网卡，避免在 5G 网段上做无谓扫描
+
 ## v1.0.34
 
 - DLNA 搜索改为在每个 IPv4 网卡上分别发送 SSDP（手机同时开着 Wi-Fi 与 5G 时，避免组播走蜂窝口导致局域网设备收不到）

@@ -59,9 +59,21 @@ DlnaDevice? parseDeviceDescription(String xml, Uri descriptionUrl) {
   final name = chosen.getElement('friendlyName')?.innerText.trim();
   final model = chosen.getElement('modelName')?.innerText.trim();
 
+  // 部分设备（如小爱音箱）会用 URLBase 指定控制地址的基准路径，优先于 LOCATION。
+  Uri base = descriptionUrl;
+  final urlBaseText = doc.rootElement.getElement('URLBase')?.innerText.trim();
+  if (urlBaseText != null && urlBaseText.isNotEmpty) {
+    final parsed = Uri.tryParse(urlBaseText);
+    if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
+      base = parsed.path.endsWith('/')
+          ? parsed
+          : parsed.replace(path: '${parsed.path}/');
+    }
+  }
+
   String? resolve(String? control) {
     if (control == null || control.isEmpty) return null;
-    return descriptionUrl.resolve(control).toString();
+    return base.resolve(control).toString();
   }
 
   return DlnaDevice(

@@ -73,13 +73,18 @@ class DlnaDiscovery {
     Duration timeout = const Duration(seconds: 4),
   }) async {
     final locations = <String>{};
-    final sockets = <RawDatagramSocket>[];
+    final sockets =
+        <({RawDatagramSocket socket, String iface, InternetAddress? local})>[];
     final subs = <StreamSubscription<RawSocketEvent>>[];
     var lockHeld = false;
 
-    void bindSocket(RawDatagramSocket socket) {
+    void bindSocket(
+      RawDatagramSocket socket,
+      String iface,
+      InternetAddress? local,
+    ) {
       socket.broadcastEnabled = true;
-      sockets.add(socket);
+      sockets.add((socket: socket, iface: iface, local: local));
       subs.add(
         socket.listen((event) {
           if (event != RawSocketEvent.read) return;
@@ -87,8 +92,9 @@ class DlnaDiscovery {
           while ((datagram = socket.receive()) != null) {
             final text = latin1.decode(datagram!.data, allowInvalid: true);
             final location = _header(text, 'location');
-            if (location != null && location.isNotEmpty)
+            if (location != null && location.isNotEmpty) {
               locations.add(location);
+            }
           }
         }),
       );
@@ -112,7 +118,11 @@ class DlnaDiscovery {
         for (final iface in interfaces) {
           for (final address in iface.addresses) {
             try {
-              bindSocket(await RawDatagramSocket.bind(address, 0));
+              bindSocket(
+                await RawDatagramSocket.bind(address, 0),
+                iface.name,
+                address,
+              );
             } catch (_) {
               // 某些虚拟网卡不允许绑定，跳过。
             }
@@ -120,7 +130,11 @@ class DlnaDiscovery {
         }
       } catch (_) {}
       if (sockets.isEmpty) {
-        bindSocket(await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0));
+        bindSocket(
+          await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0),
+          '',
+          null,
+        );
       }
 
       // 不同品牌只响应特定 ST：小爱 / 小度等对 ssdp:all 与 MediaRenderer 的支持不一样，
@@ -141,14 +155,60 @@ class DlnaDiscovery {
             'ST: $st\r\n'
             '\r\n',
           );
-          for (final socket in sockets) {
+          for (final entry in sockets) {
             try {
-              socket.send(payload, target, _ssdpPort);
+              entry.socket.send(payload, target, _ssdpPort);
             } catch (_) {
               // 蜂窝/虚拟网卡不可达时忽略。
             }
           }
           await Future<void>.delayed(const Duration(milliseconds: 220));
+        }
+      }
+
+      // 小爱音箱等设备不会回应组播 / 广播的 SSDP，只会回应直接发给它的
+      // 单播 M-SEARCH。这里对同网段 /24 逐个 IP 发一遍作为兜底。
+      final scannedSubnets = <String>{};
+      for (final entry in sockets) {
+        final local = entry.local;
+        if (local == null) continue;
+        final name = entry.iface.toLowerCase();
+        if (name.startsWith('rmnet') ||
+            name.contains('ccmni') ||
+            name.startsWith('tun') ||
+            name.startsWith('ppp') ||
+            name.startsWith('dummy') ||
+            name.startsWith('v4-')) {
+          // 跳过蜂窝 / VPN / 虚拟网卡，避免扫描公网或流量网段。
+          continue;
+        }
+        final parts = local.address.split('.');
+        if (parts.length != 4) continue;
+        final a = int.tryParse(parts[0]) ?? 0;
+        final b = int.tryParse(parts[1]) ?? 0;
+        final isPrivate =
+            (a == 192 && b == 168) ||
+            a == 10 ||
+            (a == 172 && b >= 16 && b <= 31);
+        if (!isPrivate) continue;
+        final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+        if (!scannedSubnets.add(prefix)) continue;
+        for (var i = 1; i <= 254; i++) {
+          final host = '$prefix.$i';
+          if (host == local.address) continue;
+          final payload = utf8.encode(
+            'M-SEARCH * HTTP/1.1\r\n'
+            'HOST: $host:$_ssdpPort\r\n'
+            'MAN: "ssdp:discover"\r\n'
+            'MX: 1\r\n'
+            'ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n'
+            '\r\n',
+          );
+          try {
+            entry.socket.send(payload, InternetAddress(host), _ssdpPort);
+          } catch (_) {
+            // 单个地址不可达时忽略。
+          }
         }
       }
       await Future<void>.delayed(timeout);
@@ -158,8 +218,8 @@ class DlnaDiscovery {
       for (final sub in subs) {
         await sub.cancel();
       }
-      for (final socket in sockets) {
-        socket.close();
+      for (final entry in sockets) {
+        entry.socket.close();
       }
       if (lockHeld) {
         try {
